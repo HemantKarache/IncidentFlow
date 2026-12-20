@@ -1,0 +1,37 @@
+{
+  "name": "incidentflow",
+  "version": "1.0.0",
+  "description": "An incident log and handoff board for a small engineering team.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "node --watch server/start.js",
+    "build": "vite build",
+    "start": "node server/start.js --production",
+    "demo": "node server/start.js --demo",
+    "seed": "node scripts/seed.js",
+    "test": "node --test test/*.test.js",
+    "test:unit": "node --test test/domain.test.js test/metrics.test.js",
+    "test:db": "node --test test/api.test.js",
+    "test:browser": "npm run build && node --test test/browser.e2e.js",
+    "format:check": "prettier --check client server shared scripts test vite.config.js"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "express": "^5.3.0",
+    "lucide-react": "^0.468.0",
+    "mongodb": "^6.22.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^10.4.3",
+    "playwright": "^1.62.1",
+    "prettier": "^3.10.3",
+    "vite": "^7.3.8"
+  }
+}
