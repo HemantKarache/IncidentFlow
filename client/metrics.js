@@ -36,24 +36,41 @@ export function summarize(items) {
   return { pending, resolved, critical, mean: average === null ? '—' : duration(average) }
 }
 
-export function handoff(items, date = new Date()) {
-  const pending = items
-    .filter(active)
-    .sort(
-      (a, b) =>
-        a.priority.localeCompare(b.priority) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-    )
-  const heading = [
-    'IncidentFlow · Shift handoff',
-    date.toLocaleString(),
-    pending.length + ' active',
-  ]
-  const lines = pending.map(item =>
+// Counts used by the handoff summary. Reuses the existing active()
+// helper, so resolved incidents are excluded from every count.
+export function counts(items) {
+  const pending = items.filter(active)
+  return {
+    pending,
+    active: pending.length,
+    p1: pending.filter(item => item.priority === 'P1').length,
+    p2: pending.filter(item => item.priority === 'P2').length,
+    unassigned: pending.filter(item => !item.owner).length,
+  }
+}
+
+export function handoffSnapshot(items, date = new Date()) {
+  const { pending, active: total, p1, p2, unassigned } = counts(items)
+  const ordered = pending.sort((a, b) => {
+    const byPriority = a.priority.localeCompare(b.priority)
+    if (byPriority !== 0) return byPriority
+    return Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+  })
+  const summaryLine = `Active: ${total} | Critical (P1): ${p1} | High Priority (P2): ${p2} | Unassigned: ${unassigned}`
+  const heading = ['IncidentFlow · Shift handoff', date.toLocaleString(), summaryLine]
+  const lines = ordered.map(item =>
     [
       [item.priority, ticket(item._id), item.title].join(' · '),
       [item.service, item.status, item.owner || 'Unassigned', dateTime(item.updatedAt)].join(' | '),
       item.lastNote || item.description || 'Awaiting the first update.',
     ].join('\n'),
   )
-  return [heading.join('\n'), ...lines].join('\n\n')
+  return {
+    text: [heading.join('\n'), ...lines].join('\n\n'),
+    summary: { active: total, p1, p2, unassigned },
+  }
+}
+
+export function handoff(items, date = new Date()) {
+  return handoffSnapshot(items, date).text
 }
