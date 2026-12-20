@@ -858,6 +858,46 @@ hr {
   margin: 16px 0;
   font-size: 13px;
 }
+.handoff-summary {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 14px 0 0;
+}
+.handoff-summary .metric {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--tone);
+  border-radius: 9px;
+}
+.handoff-summary .orange {
+  --tone: #d97706;
+}
+.handoff-summary .slate {
+  --tone: #475569;
+}
+.handoff-summary dt {
+  color: #536075;
+  font-size: 12px;
+  font-weight: 550;
+}
+.handoff-summary dd {
+  margin: 0;
+  font-weight: 660;
+  line-height: 1.1;
+  font-size: 23px;
+  letter-spacing: -0.5px;
+}
+@media (max-width: 820px) {
+  .handoff-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .handoff {
+    max-height: 26dvh;
+  }
+}
 .actions span[role='status'] {
   font-size: 12px;
   color: var(--green);

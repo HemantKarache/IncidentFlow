@@ -11,15 +11,28 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { request, message } from './api.js'
-import { handoff } from './metrics.js'
+import { handoffSnapshot } from './metrics.js'
 import { Dialog } from './ui.jsx'
 import { Board, defaults } from './Board.jsx'
 import { Overview, Insights } from './Overview.jsx'
 import { Editor } from './Editor.jsx'
 import './style.css'
 
+function MetricCard({ label, value, tone }) {
+  return (
+    <div className={`metric ${tone}`}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  )
+}
+
 function Handoff({ items, close }) {
-  const [text] = useState(() => handoff(items))
+  // Snapshot taken once when the dialog opens. Background refreshes
+  // replace items in App but never touch this component's snapshot,
+  // so displayed counts and copied text always stay consistent.
+  const [snapshot] = useState(() => handoffSnapshot(items))
+  const { text, summary } = snapshot
   const [state, setState] = useState('')
   const area = useRef()
   async function copy() {
@@ -37,6 +50,12 @@ function Handoff({ items, close }) {
         All active incidents at the time of opening, highest priority first. Board filters are
         ignored.
       </p>
+      <dl className="handoff-summary">
+        <MetricCard label="Active incidents" value={summary.active} tone="blue" />
+        <MetricCard label="Critical (P1)" value={summary.p1} tone="red" />
+        <MetricCard label="High priority (P2)" value={summary.p2} tone="orange" />
+        <MetricCard label="Unassigned" value={summary.unassigned} tone="slate" />
+      </dl>
       <textarea
         className="handoff"
         aria-label="Shift handoff summary"
