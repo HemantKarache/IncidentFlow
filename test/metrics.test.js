@@ -237,3 +237,25 @@ test('a report ahead of the local clock has a minimum age of zero', () => {
     hours: 12,
   })
 })
+
+test('custom targets update the warning and deadline at exact millisecond boundaries', () => {
+  const hours = { P1: 2, P2: 6, P3: 18, P4: 48 }
+  for (const [priority, target] of Object.entries(hours)) {
+    const item = { ...sample, priority }
+    const warning = reported + target * 48 * minute
+    const deadline = reported + target * 60 * minute
+    assert.equal(incidentSla(item, warning - 1, hours).state, 'onTrack')
+    assert.equal(incidentSla(item, warning, hours).state, 'atRisk')
+    assert.equal(incidentSla(item, deadline - 1, hours).state, 'atRisk')
+    assert.equal(incidentSla(item, deadline, hours).state, 'overdue')
+  }
+})
+
+test('changing targets preserves elapsed time, default behaviour and resolved rows', () => {
+  const item = Object.freeze({ ...sample, priority: 'P2' })
+  const now = reported + 214 * minute
+  const hours = Object.freeze({ P1: 1, P2: 6, P3: 12, P4: 24 })
+  assert.deepEqual(incidentSla(item, now, hours), { state: 'onTrack', age: '3h 34m', hours: 6 })
+  assert.equal(incidentSla(closed, now, hours), null)
+  assert.deepEqual(incidentSla(item, now), { state: 'atRisk', age: '3h 34m', hours: 4 })
+})

@@ -6,6 +6,14 @@ export function getSession(method = 'GET', data) {
   return send('/api/session', method, data)
 }
 
+export function getSlaSettings() {
+  return send('/api/settings/sla', 'GET')
+}
+
+export function saveSlaSettings(version, hours) {
+  return send('/api/settings/sla', 'PUT', { version, hours })
+}
+
 async function send(url, method, data) {
   const response = await fetch(url, {
     method,

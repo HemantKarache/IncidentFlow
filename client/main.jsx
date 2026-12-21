@@ -9,16 +9,18 @@ import {
   Layers,
   Plus,
   RefreshCw,
+  Settings,
 } from 'lucide-react'
-import { request, message } from './api.js'
-import { handoffSnapshot, targetHours } from './metrics.js'
+import { getSlaSettings, request, message } from './api.js'
+import { handoffSnapshot } from './metrics.js'
 import { Dialog } from './ui.jsx'
 import { Board, defaults } from './Board.jsx'
 import { Overview, Insights } from './Overview.jsx'
 import { Editor } from './Editor.jsx'
 import './style.css'
 import { Access, AccountButton, AccountDialog } from './Access.jsx'
-import { canEditIncidents } from '../shared/access.js'
+import { SlaSettings } from './SlaSettings.jsx'
+import { canEditIncidents, canManageSla } from '../shared/access.js'
 
 function MetricCard({ label, value, tone }) {
   return (
@@ -76,7 +78,7 @@ function Handoff({ items, close }) {
   )
 }
 
-function Guide({ close }) {
+function Guide({ close, settings }) {
   return (
     <Dialog title="Quick guide" close={close}>
       <div className="guide">
@@ -102,13 +104,15 @@ function Guide({ close }) {
         </p>
         <h3>Resolution targets</h3>
         <p>
-          Demo targets are{' '}
-          {Object.entries(targetHours)
-            .map(([priority, hours]) => priority + ' ' + hours + 'h')
-            .join(', ')}
-          . Age starts at the original report, including time closed if reopened. The current
-          priority sets the target. At 80% of the target, an active incident is at risk. At 100%, it
-          is overdue.
+          {settings &&
+            'Current targets are ' +
+              Object.entries(settings.hours)
+                .map(([priority, hours]) => priority + ' ' + hours + 'h')
+                .join(', ') +
+              '. '}
+          Admins can change targets in SLA settings using the gear in the header. Age starts at the
+          original report, including time closed if reopened. The current priority sets the target.
+          At 80% of the target, an active incident is at risk. At 100%, it is overdue.
         </p>
         <h3>Reading the numbers</h3>
         <p>
@@ -123,6 +127,7 @@ function Guide({ close }) {
 
 function App({ user, signedOut }) {
   const readOnly = !canEditIncidents(user.role)
+  const [settings, setSettings] = useState(null)
   const [items, setItems] = useState(null)
   const [now, setNow] = useState(Date.now)
   const [view, setView] = useState('Incidents')
@@ -135,8 +140,9 @@ function App({ user, signedOut }) {
     const token = ++generation.current
     setBusy(true)
     try {
-      const rows = await request()
+      const [rows, policy] = await Promise.all([request(), getSlaSettings()])
       if (token === generation.current) {
+        setSettings(policy)
         setItems(rows)
         setError('')
       }
@@ -154,6 +160,11 @@ function App({ user, signedOut }) {
     const timer = setInterval(refresh, 30000)
     return () => clearInterval(timer)
   }, [refresh])
+  function onSettingsChange(policy) {
+    setSettings(policy)
+    // Supersede any board refresh that started before the save.
+    refresh()
+  }
   function onSaved(row, created) {
     if (created) {
       setView('Incidents')
@@ -208,6 +219,18 @@ function App({ user, signedOut }) {
             >
               <CircleHelp size={20} />
             </button>
+            {canManageSla(user.role) && (
+              <button
+                className="icon"
+                aria-label="SLA settings"
+                aria-haspopup="dialog"
+                title="SLA settings"
+                disabled={!settings}
+                onClick={() => setModal({ type: 'sla' })}
+              >
+                <Settings size={19} />
+              </button>
+            )}
             <AccountButton user={user} onClick={() => setModal({ type: 'account' })} />
           </div>
         </div>
@@ -248,7 +271,7 @@ function App({ user, signedOut }) {
           <>
             <Overview items={items} />
             {view === 'Incidents' ? (
-              <Board {...{ items, now, open, filters, setFilters }} />
+              <Board targets={settings.hours} {...{ items, now, open, filters, setFilters }} />
             ) : (
               <Insights
                 items={items}
@@ -266,7 +289,10 @@ function App({ user, signedOut }) {
         <Editor readOnly={readOnly} id={modal.id} close={close} onSaved={onSaved} />
       )}
       {modal?.type === 'handoff' && <Handoff items={items} close={close} />}
-      {modal?.type === 'guide' && <Guide close={close} />}
+      {modal?.type === 'guide' && <Guide settings={settings} close={close} />}
+      {modal?.type === 'sla' && canManageSla(user.role) && (
+        <SlaSettings settings={settings} onChange={onSettingsChange} close={close} />
+      )}
     </>
   )
 }

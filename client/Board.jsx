@@ -19,8 +19,8 @@ export const defaults = { search: '', tab: 'All', service: '', priority: '', own
 
 const slaLabels = { onTrack: 'On track', atRisk: 'At risk', overdue: 'Overdue' }
 
-function IncidentAge({ item, now }) {
-  const sla = incidentSla(item, now)
+function IncidentAge({ item, now, targets }) {
+  const sla = incidentSla(item, now, targets)
   if (!sla) return null
   return (
     <span className="incident-age" title={'Resolution target ' + sla.hours + 'h'}>
@@ -30,7 +30,7 @@ function IncidentAge({ item, now }) {
   )
 }
 
-export function Board({ items, now, open, filters, setFilters }) {
+export function Board({ items, now, targets, open, filters, setFilters }) {
   const [expanded, expand] = useState(false)
   const [page, setPage] = useState(0)
   const [ascending, reverse] = useState(false)
@@ -203,7 +203,7 @@ export function Board({ items, now, open, filters, setFilters }) {
                   <span>{ticket(item._id)}</span>
                   <i />
                   <Service value={item.service} />
-                  <IncidentAge item={item} now={now} />
+                  <IncidentAge item={item} now={now} targets={targets} />
                 </div>
               </td>
               <td>

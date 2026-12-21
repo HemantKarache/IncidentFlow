@@ -1,3 +1,4 @@
+import { defaultHours } from '../shared/sla.js'
 import { ticket } from '../shared/workflow.js'
 
 export const active = item => item.status !== 'Resolved'
@@ -13,9 +14,10 @@ function formatMinutes(minutes) {
   return Math.floor(minutes / 60) + 'h' + (minutes % 60 ? ' ' + (minutes % 60) + 'm' : '')
 }
 
-export const targetHours = { P1: 1, P2: 4, P3: 12, P4: 24 }
+// Use the same threshold for the settings preview and the live board.
+export const warningTime = hours => hours * 60 * 60 * 1000 * 0.8
 
-export function incidentSla(item, now) {
+export function incidentSla(item, now, targetHours = defaultHours) {
   if (!active(item) || typeof item.createdAt !== 'string') return null
   const hours = targetHours[item.priority]
   const start = Date.parse(item.createdAt)
@@ -26,7 +28,7 @@ export function incidentSla(item, now) {
   const target = hours * 60 * 60 * 1000
   let state = 'onTrack'
   if (elapsed >= target) state = 'overdue'
-  else if (elapsed >= 0.8 * target) state = 'atRisk'
+  else if (elapsed >= warningTime(hours)) state = 'atRisk'
 
   // Show only completed minutes so the displayed age never reaches a threshold early.
   return { state, age: formatMinutes(Math.floor(elapsed / 60000)), hours }
