@@ -11,7 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { request, message } from './api.js'
-import { handoffSnapshot } from './metrics.js'
+import { handoffSnapshot, targetHours } from './metrics.js'
 import { Dialog } from './ui.jsx'
 import { Board, defaults } from './Board.jsx'
 import { Overview, Insights } from './Overview.jsx'
@@ -98,6 +98,16 @@ function Guide({ close }) {
           Copy the latest update for every active incident with Shift handoff. The board refreshes
           every 30 seconds. Open details stay on their original version while you work.
         </p>
+        <h3>Resolution targets</h3>
+        <p>
+          Demo targets are{' '}
+          {Object.entries(targetHours)
+            .map(([priority, hours]) => priority + ' ' + hours + 'h')
+            .join(', ')}
+          . Age starts at the original report, including time closed if reopened. The current
+          priority sets the target. At 80% of the target, an active incident is at risk. At 100%, it
+          is overdue.
+        </p>
         <h3>Reading the numbers</h3>
         <p>
           Metrics cover the whole board. Active and resolved rings show shares of all reports.
@@ -111,6 +121,7 @@ function Guide({ close }) {
 
 function App() {
   const [items, setItems] = useState(null)
+  const [now, setNow] = useState(Date.now)
   const [view, setView] = useState('Incidents')
   const [modal, setModal] = useState(null)
   const [filters, setFilters] = useState(defaults)
@@ -129,7 +140,10 @@ function App() {
     } catch (err) {
       if (token === generation.current) setError(message(err))
     } finally {
-      if (token === generation.current) setBusy(false)
+      if (token === generation.current) {
+        setNow(Date.now())
+        setBusy(false)
+      }
     }
   }, [])
   useEffect(() => {
@@ -225,7 +239,7 @@ function App() {
           <>
             <Overview items={items} />
             {view === 'Incidents' ? (
-              <Board {...{ items, open, filters, setFilters }} />
+              <Board {...{ items, now, open, filters, setFilters }} />
             ) : (
               <Insights
                 items={items}

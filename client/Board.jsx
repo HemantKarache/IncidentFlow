@@ -4,19 +4,33 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Inbox,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
 import { priorities, services, ticket, transitions } from '../shared/workflow.js'
-import { active, dateTime, relative } from './metrics.js'
+import { active, dateTime, incidentSla, relative } from './metrics.js'
 import { Owner, Priority, Service, Status } from './ui.jsx'
 
 const pageSize = 8
 export const defaults = { search: '', tab: 'All', service: '', priority: '', owner: '', status: '' }
 
-export function Board({ items, open, filters, setFilters }) {
+const slaLabels = { onTrack: 'On track', atRisk: 'At risk', overdue: 'Overdue' }
+
+function IncidentAge({ item, now }) {
+  const sla = incidentSla(item, now)
+  if (!sla) return null
+  return (
+    <span className="incident-age" title={'Resolution target ' + sla.hours + 'h'}>
+      <Clock3 size={12} aria-hidden="true" />
+      Age {sla.age} · <span data-sla={sla.state}>{slaLabels[sla.state]}</span>
+    </span>
+  )
+}
+
+export function Board({ items, now, open, filters, setFilters }) {
   const [expanded, expand] = useState(false)
   const [page, setPage] = useState(0)
   const [ascending, reverse] = useState(false)
@@ -189,6 +203,7 @@ export function Board({ items, open, filters, setFilters }) {
                   <span>{ticket(item._id)}</span>
                   <i />
                   <Service value={item.service} />
+                  <IncidentAge item={item} now={now} />
                 </div>
               </td>
               <td>
@@ -201,7 +216,7 @@ export function Board({ items, open, filters, setFilters }) {
                 <Owner name={item.owner} />
               </td>
               <td className="time">
-                <time title={dateTime(item.updatedAt)}>{relative(item.updatedAt)}</time>
+                <time title={dateTime(item.updatedAt)}>{relative(item.updatedAt, now)}</time>
               </td>
               <td>
                 <ChevronRight className="chevron" size={16} />
