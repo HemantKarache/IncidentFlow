@@ -2,6 +2,7 @@ import express from 'express'
 import { ZodError } from 'zod'
 import { installAuth, requireEditor } from './auth.js'
 import { ApiError } from './domain.js'
+import { installSlaSettings } from './sla.js'
 import { incidentStore } from './store.js'
 
 function incidentId(req) {
@@ -18,7 +19,7 @@ export function createApp(db, options) {
     '/api',
     (req, res, next) => {
       res.set('Cache-Control', 'no-store')
-      if (['POST', 'PATCH'].includes(req.method) && !req.is('application/json')) {
+      if (['POST', 'PATCH', 'PUT'].includes(req.method) && !req.is('application/json')) {
         throw new ApiError(415, 'Send a JSON body.')
       }
       const origin = req.get('Origin')
@@ -33,6 +34,7 @@ export function createApp(db, options) {
   )
 
   installAuth(app, db, options)
+  installSlaSettings(app, db)
   app.get('/api/incidents', async (_req, res) => res.json(await store.list()))
   app.get('/api/incidents/:id', async (req, res) => res.json(await store.get(incidentId(req))))
   app.post('/api/incidents', requireEditor, async (req, res) => {

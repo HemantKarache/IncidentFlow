@@ -74,6 +74,18 @@ async function request(path = '', method = 'GET', body, cookie = engineer) {
   return { status: result.status, data: await result.json() }
 }
 
+const defaults = { P1: 1, P2: 4, P3: 12, P4: 24 }
+const custom = { P1: 2, P2: 6, P3: 18, P4: 48 }
+
+async function sla(cookie, body) {
+  const result = await fetch(new URL('/api/settings/sla', url), {
+    method: body ? 'PUT' : 'GET',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify(body),
+  })
+  return { status: result.status, data: await result.json() }
+}
+
 test('seed is repeat-safe and list excludes full history', async () => {
   assert.equal(await seedIfEmpty(connection.db), true)
   assert.equal(await seedIfEmpty(connection.db), false)
@@ -244,7 +256,88 @@ test('admins can write and each request uses the current database role', async (
   const filter = { _id: 'admin@team.test' }
   await users.updateOne(filter, { $set: { role: 'Viewer' } })
   assert.equal((await request('', 'POST', input, cookie)).status, 403)
+  assert.equal((await sla(cookie, { version: 0, hours: custom })).status, 403)
   await users.updateOne(filter, { $set: { role: 'Admin' } })
+})
+
+test('SLA defaults require sign-in and only admins can replace them', async () => {
+  const update = { version: 0, hours: custom }
+  assert.equal((await sla('')).status, 401)
+  assert.equal((await sla('', update)).status, 401)
+  const viewer = await signIn('viewer@team.test')
+  for (const cookie of [viewer, engineer]) {
+    assert.deepEqual(await sla(cookie), { status: 200, data: { version: 0, hours: defaults } })
+    assert.equal((await sla(cookie, update)).status, 403)
+  }
+  assert.equal(await connection.db.collection('settings').countDocuments(), 0)
+})
+
+test('SLA validation rejects incomplete, inverted, out-of-range or forged settings', async () => {
+  const admin = await signIn('admin@team.test')
+  const valid = { hours: custom, version: 0 }
+  const endpoint = new URL('/api/settings/sla', url)
+  const badType = await fetch(endpoint, { method: 'PUT', headers: { cookie: admin }, body: 'text' })
+  assert.equal(badType.status, 415)
+  for (const body of [
+    { hours: custom },
+    { ...valid, version: -1 },
+    { ...valid, version: 0.5 },
+    { ...valid, updatedBy: 'Other' },
+    { ...valid, hours: { P1: 2, P2: 6, P3: 12 } },
+    { ...valid, hours: { ...custom, P5: 24 } },
+    { ...valid, hours: { ...custom, P1: '2' } },
+    { ...valid, hours: { ...custom, P1: 0 } },
+    { ...valid, hours: { ...custom, P2: 1 } },
+    { ...valid, hours: { ...custom, P3: 12.5 } },
+    { ...valid, hours: { ...custom, P4: 169 } },
+  ]) {
+    assert.equal((await sla(admin, body)).status, 422, JSON.stringify(body))
+  }
+  assert.equal(await connection.db.collection('settings').countDocuments(), 0)
+})
+
+test('saved SLA targets are shared and reset without rewriting incidents', async t => {
+  const settings = connection.db.collection('settings')
+  t.after(() => settings.deleteOne({ _id: 'sla' }))
+  const admin = await signIn('admin@team.test')
+  const viewer = await signIn('viewer@team.test')
+  const created = await request('', 'POST', input)
+  const path = '/' + created.data._id
+  const before = await request(path)
+  assert.equal(before.status, 200)
+  const hours = { ...custom, P1: 1, P3: 6, P4: 168 }
+  const saved = await sla(admin, { hours, version: 0 })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.data.version, 1)
+  assert.equal(saved.data.updatedBy, 'Admin User')
+  assert.ok(Number.isFinite(Date.parse(saved.data.updatedAt)))
+  assert.deepEqual(saved.data.hours, hours)
+  assert.deepEqual((await settings.findOne({ _id: 'sla' })).hours, hours)
+  assert.deepEqual(await sla(viewer), saved)
+  assert.deepEqual(await sla(engineer), saved)
+  const reset = await sla(admin, { version: 1, hours: defaults })
+  assert.equal(reset.status, 200)
+  assert.equal(reset.data.version, 2)
+  assert.deepEqual((await sla(engineer)).data.hours, defaults)
+  assert.deepEqual(await request(path), before)
+})
+
+test('only one competing SLA save wins for both default and existing versions', async t => {
+  const settings = connection.db.collection('settings')
+  t.after(() => settings.deleteOne({ _id: 'sla' }))
+  const admin = await signIn('admin@team.test')
+  assert.equal((await sla(admin, { version: 1, hours: custom })).status, 409)
+  for (const version of [0, 1]) {
+    const choices = version === 0 ? [5, 6] : [7, 8]
+    const results = await Promise.all(
+      choices.map(P2 => sla(admin, { version, hours: { ...custom, P2 } })),
+    )
+    assert.deepEqual(results.map(result => result.status).sort(), [200, 409])
+    const winner = results.find(result => result.status === 200)
+    assert.equal(winner.data.version, version + 1)
+    assert.deepEqual(await sla(engineer), winner)
+    assert.equal(await settings.countDocuments(), 1)
+  }
 })
 
 test('a temporary login limit clears after a minute and sessions expire after eight hours', async () => {
