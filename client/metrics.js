@@ -4,10 +4,32 @@ export const active = item => item.status !== 'Resolved'
 export const resolutionTime = item => Date.parse(item.resolvedAt) - Date.parse(item.createdAt)
 
 export function duration(ms) {
-  const minutes = Math.round(ms / 60000)
+  return formatMinutes(Math.round(ms / 60000))
+}
+
+function formatMinutes(minutes) {
   if (minutes < 1) return '<1m'
   if (minutes < 60) return minutes + 'm'
   return Math.floor(minutes / 60) + 'h' + (minutes % 60 ? ' ' + (minutes % 60) + 'm' : '')
+}
+
+export const targetHours = { P1: 1, P2: 4, P3: 12, P4: 24 }
+
+export function incidentSla(item, now) {
+  if (!active(item) || typeof item.createdAt !== 'string') return null
+  const hours = targetHours[item.priority]
+  const start = Date.parse(item.createdAt)
+  if (!Number.isFinite(hours) || !Number.isFinite(start) || !Number.isFinite(now)) return null
+
+  // Reopening keeps the original report time. Only the current priority sets the target.
+  const elapsed = Math.max(0, now - start)
+  const target = hours * 60 * 60 * 1000
+  let state = 'onTrack'
+  if (elapsed >= target) state = 'overdue'
+  else if (elapsed >= 0.8 * target) state = 'atRisk'
+
+  // Show only completed minutes so the displayed age never reaches a threshold early.
+  return { state, age: formatMinutes(Math.floor(elapsed / 60000)), hours }
 }
 
 export function relative(date, now = Date.now()) {

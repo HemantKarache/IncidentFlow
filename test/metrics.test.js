@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { handoff, handoffSnapshot, summarize, counts } from '../client/metrics.js'
+import { handoff, handoffSnapshot, summarize, counts, incidentSla } from '../client/metrics.js'
 
 const sample = {
   _id: 4,
@@ -168,4 +168,72 @@ test('input array remains unchanged', () => {
   handoffSnapshot(items)
   handoff(items)
   assert.equal(JSON.stringify(items), before)
+})
+
+const reported = Date.parse(sample.createdAt)
+const minute = 60_000
+
+for (const [priority, warningMinutes, targetMinutes] of [
+  ['P1', 48, 60],
+  ['P2', 192, 240],
+  ['P3', 576, 720],
+  ['P4', 1152, 1440],
+]) {
+  test(priority + ' changes state exactly at 80% and 100% of its target', () => {
+    const item = { ...sample, priority }
+    const warning = reported + warningMinutes * minute
+    const deadline = reported + targetMinutes * minute
+    assert.equal(incidentSla(item, warning - 1).state, 'onTrack')
+    assert.equal(incidentSla(item, warning).state, 'atRisk')
+    assert.equal(incidentSla(item, warning + 1).state, 'atRisk')
+    assert.equal(incidentSla(item, deadline - 1).state, 'atRisk')
+    assert.equal(incidentSla(item, deadline).state, 'overdue')
+    assert.equal(incidentSla(item, deadline + 1).state, 'overdue')
+  })
+}
+
+test('age shows completed minutes and never rounds up to the deadline', () => {
+  const item = { ...sample, priority: 'P1' }
+  assert.equal(incidentSla(item, reported + 60 * minute - 1).age, '59m')
+  assert.equal(incidentSla(item, reported + 60 * minute).age, '1h')
+  assert.equal(incidentSla(item, reported + 65 * minute).age, '1h 5m')
+})
+
+test('resolution hides the indicator and reopening keeps the original report time', () => {
+  const now = reported + 90 * minute
+  assert.equal(incidentSla(closed, now), null)
+  const reopened = {
+    ...closed,
+    status: 'Investigating',
+    resolvedAt: null,
+    updatedAt: new Date(now).toISOString(),
+  }
+  assert.deepEqual(incidentSla(reopened, now), { state: 'overdue', age: '1h 30m', hours: 1 })
+})
+
+test('changing priority changes the target without changing age or mutating the incident', () => {
+  const item = Object.freeze({ ...sample, priority: 'P2' })
+  const now = reported + 200 * minute
+  assert.deepEqual(incidentSla(item, now), { state: 'atRisk', age: '3h 20m', hours: 4 })
+  assert.deepEqual(incidentSla({ ...item, priority: 'P3' }, now), {
+    state: 'onTrack',
+    age: '3h 20m',
+    hours: 12,
+  })
+})
+
+test('invalid timestamps and unknown priorities have no indicator', () => {
+  for (const createdAt of [undefined, null, '', 'invalid', 0, []]) {
+    assert.equal(incidentSla({ ...sample, createdAt }, reported), null)
+  }
+  assert.equal(incidentSla(sample, NaN), null)
+  assert.equal(incidentSla({ ...sample, priority: 'P9' }, reported), null)
+})
+
+test('a report ahead of the local clock has a minimum age of zero', () => {
+  assert.deepEqual(incidentSla(sample, reported - minute), {
+    state: 'onTrack',
+    age: '<1m',
+    hours: 12,
+  })
 })
