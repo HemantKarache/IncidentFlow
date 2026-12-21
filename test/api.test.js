@@ -5,8 +5,12 @@ import { localMongo } from '../server/local.js'
 import { connect } from '../server/store.js'
 import { createApp } from '../server/app.js'
 import { seedIfEmpty } from '../server/sample.js'
+import { addAccount, demoAccounts, seedDemoAccounts } from '../server/accounts.js'
 
-let mongo, connection, server, url
+let mongo, connection, server, url, sessionUrl, engineer
+let now = Date.now()
+const password = 'Only for local tests'
+const login = (email, extra = {}) => ({ email, password, ...extra })
 const input = {
   title: 'Gateway unavailable',
   service: 'API Gateway',
@@ -18,9 +22,19 @@ const input = {
 before(async () => {
   mongo = await localMongo()
   connection = await connect(mongo.getUri(), 'isolated_test')
-  server = createApp(connection.db).listen(0, '127.0.0.1')
+  for (const role of ['Admin', 'Engineer', 'Viewer']) {
+    await addAccount(connection.db.collection('users'), {
+      email: role.toLowerCase() + '@team.test',
+      role,
+      name: role + ' User',
+      password,
+    })
+  }
+  server = createApp(connection.db, { now: () => now }).listen(0, '127.0.0.1')
   await once(server, 'listening')
   url = 'http://127.0.0.1:' + server.address().port + '/api/incidents'
+  sessionUrl = new URL('/api/session', url)
+  engineer = await signIn('engineer@team.test')
 })
 
 after(async () => {
@@ -29,10 +43,32 @@ after(async () => {
   await mongo?.stop()
 })
 
-async function request(path = '', method = 'GET', body) {
+async function session(method, data, cookie = '') {
+  const response = await fetch(sessionUrl, {
+    method,
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify(data),
+  })
+  return {
+    status: response.status,
+    data: await response.json(),
+    cookie: response.headers.get('set-cookie'),
+  }
+}
+
+async function signIn(email, old = '') {
+  const result = await session('POST', login(email), old)
+  assert.equal(result.status, 200)
+  assert.match(result.cookie, /HttpOnly/)
+  assert.match(result.cookie, /SameSite=Strict/)
+  assert.match(result.cookie, /Path=\/api/)
+  return result.cookie.split(';')[0]
+}
+
+async function request(path = '', method = 'GET', body, cookie = engineer) {
   const result = await fetch(url + path, {
     method,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie },
     body: JSON.stringify(body),
   })
   return { status: result.status, data: await result.json() }
@@ -52,11 +88,14 @@ test('rejects malformed IDs, unknown records, bad JSON, invalid priorities and h
   assert.equal((await request('/999999')).status, 404)
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie: engineer },
     body: '{',
   })
   assert.equal(response.status, 400)
-  assert.equal((await fetch(url, { method: 'POST', body: 'text' })).status, 415)
+  assert.equal(
+    (await fetch(url, { method: 'POST', body: 'text', headers: { cookie: engineer } })).status,
+    415,
+  )
   for (const bad of [
     { title: '   ' },
     { priority: 'P8' },
@@ -100,6 +139,7 @@ test('report, assign, investigate, monitor, resolve and reopen with durable hist
   assert.equal(data.history.at(-2).rootCause, 'Wrong proxy route.')
   const saved = await connection.db.collection('incidents').findOne({ _id: data._id })
   assert.equal(saved.version, 7)
+  assert.ok(saved.history.every(event => event.actor === 'Engineer User'))
   assert.equal(saved.history.at(-1).text, 'Errors returned.')
 })
 
@@ -113,4 +153,110 @@ test('two competing writes produce one success, one conflict and only one new ev
   const stored = (await request(path)).data
   assert.equal(stored.history.length, 2)
   assert.equal(stored.lastNote, results.find(result => result.status === 200).data.lastNote)
+})
+
+test('anonymous requests cannot read or modify incidents', async () => {
+  for (const [path, method] of [
+    ['', 'GET'],
+    ['/1015', 'GET'],
+    ['', 'POST'],
+    ['/1015', 'PATCH'],
+  ]) {
+    const body = method === 'GET' ? undefined : input
+    assert.equal((await request(path, method, body, '')).status, 401)
+  }
+  assert.equal((await request('', 'GET', undefined, 'incidentflow_session=unknown')).status, 401)
+})
+
+test('configured accounts use salted hashes and exclude demo credentials', async () => {
+  const users = connection.db.collection('users')
+  const first = await users.findOne({ _id: 'admin@team.test' })
+  const second = await users.findOne({ _id: 'viewer@team.test' })
+  assert.equal(first.password, undefined)
+  assert.notEqual(first.hash, password)
+  assert.notEqual(first.salt, second.salt)
+  assert.notEqual(first.hash, second.hash)
+  await seedDemoAccounts(connection.db)
+  await seedDemoAccounts(connection.db)
+  assert.equal(await connection.db.collection('demoUsers').countDocuments(), 3)
+  assert.deepEqual((await session('GET')).data, { user: null, demoAccounts: [] })
+  const { email, password: demoPassword } = demoAccounts[0]
+  assert.equal((await session('POST', { email, password: demoPassword })).status, 401)
+})
+
+test('login rejects invalid credentials, supplied roles and cross-origin requests', async () => {
+  const wrong = await session('POST', login('admin@team.test', { password: 'wrong' }))
+  const missing = await session('POST', login('missing@team.test'))
+  assert.equal(wrong.status, 401)
+  assert.deepEqual(wrong, missing)
+  assert.equal(wrong.cookie, null)
+  assert.equal((await session('POST', login('viewer@team.test', { role: 'Admin' }))).status, 422)
+  const response = await fetch(sessionUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:1' },
+    body: JSON.stringify(login('admin@team.test')),
+  })
+  assert.equal(response.status, 403)
+})
+
+test('sessions restore a safe profile, rotate on login and stop working on logout', async () => {
+  const old = await signIn(' ADMIN@TEAM.TEST ')
+  const profile = await session('GET', undefined, old)
+  assert.deepEqual(profile.data.user, {
+    email: 'admin@team.test',
+    name: 'Admin User',
+    role: 'Admin',
+  })
+  const current = await signIn('admin@team.test', old)
+  assert.notEqual(old, current)
+  assert.equal((await request('', 'GET', undefined, old)).status, 401)
+  const logout = await session('DELETE', undefined, current)
+  assert.equal(logout.status, 200)
+  assert.match(logout.cookie, /incidentflow_session=;/)
+  assert.equal((await request('', 'GET', undefined, current)).status, 401)
+})
+
+test('viewers can read timelines but cannot create or change incidents', async () => {
+  await seedIfEmpty(connection.db)
+  const cookie = await signIn('viewer@team.test')
+  const { data, status } = await request('', 'GET', undefined, cookie)
+  assert.equal(status, 200)
+  const path = '/' + data[0]._id
+  const before = await request(path, 'GET', undefined, cookie)
+  assert.equal(before.status, 200)
+  assert.ok(before.data.history.length)
+  assert.equal((await request('', 'POST', input, cookie)).status, 403)
+  const note = { kind: 'note', version: before.data.version, text: 'Viewer update' }
+  assert.equal((await request(path, 'PATCH', note, cookie)).status, 403)
+  assert.deepEqual(await request(path, 'GET', undefined, cookie), before)
+})
+
+test('admins can write and each request uses the current database role', async () => {
+  const cookie = await signIn('admin@team.test')
+  const result = await request('', 'POST', input, cookie)
+  assert.equal(result.status, 201)
+  assert.equal(result.data.history[0].actor, 'Admin User')
+  const path = '/' + result.data._id
+  const note = { kind: 'note', version: 1, text: 'Checking' }
+  assert.equal((await request(path, 'PATCH', { ...note, actor: 'Other' }, cookie)).status, 422)
+  assert.equal((await request(path, 'PATCH', note, cookie)).status, 200)
+  const users = connection.db.collection('users')
+  const filter = { _id: 'admin@team.test' }
+  await users.updateOne(filter, { $set: { role: 'Viewer' } })
+  assert.equal((await request('', 'POST', input, cookie)).status, 403)
+  await users.updateOne(filter, { $set: { role: 'Admin' } })
+})
+
+test('a temporary login limit clears after a minute and sessions expire after eight hours', async () => {
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await session('POST', login('locked@team.test'))).status, 401)
+  }
+  assert.equal((await session('POST', login('locked@team.test'))).status, 429)
+  now += 60000
+  assert.equal((await session('POST', login('locked@team.test'))).status, 401)
+  const cookie = await signIn('viewer@team.test')
+  now += 8 * 60 * 60 * 1000 - 1
+  assert.equal((await request('', 'GET', undefined, cookie)).status, 200)
+  now++
+  assert.equal((await request('', 'GET', undefined, cookie)).status, 401)
 })

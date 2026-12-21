@@ -1,5 +1,6 @@
 import express from 'express'
 import { ZodError } from 'zod'
+import { installAuth, requireEditor } from './auth.js'
 import { ApiError } from './domain.js'
 import { incidentStore } from './store.js'
 
@@ -9,7 +10,7 @@ function incidentId(req) {
   return Number(id)
 }
 
-export function createApp(db) {
+export function createApp(db, options) {
   const app = express()
   const store = incidentStore(db)
   app.disable('x-powered-by')
@@ -20,24 +21,29 @@ export function createApp(db) {
       if (['POST', 'PATCH'].includes(req.method) && !req.is('application/json')) {
         throw new ApiError(415, 'Send a JSON body.')
       }
-      if (req.get('Sec-Fetch-Site') === 'cross-site')
+      const origin = req.get('Origin')
+      if (
+        (origin && origin !== req.protocol + '://' + req.get('Host')) ||
+        ['cross-site', 'same-site'].includes(req.get('Sec-Fetch-Site'))
+      )
         throw new ApiError(403, 'Cross-site request denied.')
       next()
     },
     express.json({ limit: '16kb' }),
   )
 
+  installAuth(app, db, options)
   app.get('/api/incidents', async (_req, res) => res.json(await store.list()))
   app.get('/api/incidents/:id', async (req, res) => res.json(await store.get(incidentId(req))))
-  app.post('/api/incidents', async (req, res) => {
-    const created = await store.create(req.body)
+  app.post('/api/incidents', requireEditor, async (req, res) => {
+    const created = await store.create(req.body, req.user.name)
     res
       .status(201)
       .location('/api/incidents/' + created._id)
       .json(created)
   })
-  app.patch('/api/incidents/:id', async (req, res) => {
-    res.json(await store.update(incidentId(req), req.body))
+  app.patch('/api/incidents/:id', requireEditor, async (req, res) => {
+    res.json(await store.update(incidentId(req), req.body, req.user.name))
   })
   app.use('/api', () => {
     throw new ApiError(404, 'Unknown API endpoint.')

@@ -6,13 +6,14 @@ import { chromium } from 'playwright'
 import { localMongo } from '../server/local.js'
 import { connect } from '../server/store.js'
 import { createApp } from '../server/app.js'
+import { seedDemoAccounts } from '../server/accounts.js'
 import { seedIfEmpty } from '../server/sample.js'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const click = (page, name) => button(page, name).click()
 
 test(
-  'desktop workflow, stale drafts, filtered handoff and mobile navigation',
+  'sign-in, incident lifecycle, stale drafts, handoff, mobile navigation and read-only access',
   { timeout: 90000 },
   async t => {
     const mongo = await localMongo()
@@ -20,7 +21,8 @@ test(
     const { db, close } = await connect(mongo.getUri(), 'browser_test')
     t.after(close)
     await seedIfEmpty(db)
-    const app = createApp(db)
+    await seedDemoAccounts(db)
+    const app = createApp(db, { demo: true })
     app.use(express.static('dist'))
     const server = app.listen(0, '127.0.0.1')
     await once(server, 'listening')
@@ -32,21 +34,34 @@ test(
     t.after(() => browser.close())
     const context = await browser.newContext()
     const errors = []
-    async function openPage() {
+    async function openPage(first = false) {
       const page = await context.newPage()
       page.setDefaultTimeout(7000)
       page.on('pageerror', err => errors.push(err.message))
       await page.goto(url)
+      if (first) {
+        await click(page, 'Engineer')
+        await click(page, 'Show password')
+        assert.equal(await page.locator('#password').getAttribute('type'), 'text')
+        await click(page, 'Hide password')
+        await page.locator('#password').fill('wrong')
+        await click(page, 'Sign in')
+        await page.getByRole('alert').filter({ hasText: 'Incorrect email or password.' }).waitFor()
+        assert.equal(await page.locator('.row-title').count(), 0)
+        await click(page, 'Engineer')
+        await click(page, 'Sign in')
+      }
       await page.locator('.row-title').first().waitFor()
       return page
     }
-    const page = await openPage()
+    const page = await openPage(true)
     const title = 'Checkout blocked on mobile'
     await click(page, 'New incident')
     await page.getByLabel('Incident title').fill(title)
     await page.getByRole('combobox', { name: 'Service' }).selectOption('Payments')
     await page.getByRole('combobox', { name: 'Priority' }).selectOption('P1')
     await click(page, 'Create incident')
+    await page.locator('.timeline').getByText('Ari Singh', { exact: false }).waitFor()
     await click(page, 'Edit')
     await page.getByLabel('Owner', { exact: true }).fill('Ada')
     await click(page, 'Save changes')
@@ -104,6 +119,31 @@ test(
     await click(page, 'Insights')
     await page.locator('.service-row').filter({ hasText: 'Payments' }).click()
     await button(page, title).waitFor()
+    const other = await openPage()
+    await click(page, 'Account')
+    await click(page, 'Sign out')
+    await button(other, 'Sign in').waitFor()
+    await other.close()
+    await page.reload()
+    await click(page, 'Viewer')
+    await click(page, 'Sign in')
+    await button(page, title).waitFor()
+    await page.getByText('Read only').waitFor()
+    assert.equal(await button(page, 'New incident').count(), 0)
+    await click(page, title)
+    await page.locator('.timeline').getByText('Update from tab one').waitFor()
+    for (const action of ['Edit', 'Post update', 'Start monitoring']) {
+      assert.equal(await button(page, action).count(), 0)
+    }
+    await click(page, 'Close')
+    await click(page, 'Shift handoff')
+    assert.ok((await page.getByLabel('Shift handoff summary').inputValue()).includes(title))
+    await click(page, 'Close')
+    await click(page, 'Account')
+    await click(page, 'Sign out')
+    await click(page, 'Admin')
+    await click(page, 'Sign in')
+    await button(page, 'New incident').waitFor()
     assert.deepEqual(errors, [])
   },
 )
