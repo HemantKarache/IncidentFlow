@@ -34,8 +34,9 @@ export function incidentStore(db) {
       .toArray()
   }
 
-  async function create(input) {
+  async function create(input, actor) {
     const data = createIncident(input)
+    data.history[0].actor = actor
     const counter = await db
       .collection('counters')
       .findOneAndUpdate(
@@ -48,9 +49,10 @@ export function incidentStore(db) {
     return document
   }
 
-  async function update(id, input) {
+  async function update(id, input, actor) {
     const current = await get(id)
     const { changes, event } = changeFor(current, input)
+    event.actor = actor
     // A second writer may have won after get(). Check the version again in MongoDB.
     const result = await incidents.findOneAndUpdate(
       { _id: id, version: current.version },

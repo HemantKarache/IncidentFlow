@@ -128,7 +128,7 @@ function TransitionForm({ item, to, cancel, save, busy }) {
   )
 }
 
-function Detail({ item, select, save, busy, note, setNote }) {
+function Detail({ item, select, save, busy, note, setNote, readOnly }) {
   const resolved = item.status === 'Resolved'
   return (
     <>
@@ -140,7 +140,7 @@ function Detail({ item, select, save, busy, note, setNote }) {
           </div>
           <h2>{item.title}</h2>
         </div>
-        {!resolved && (
+        {!readOnly && !resolved && (
           <button className="btn" disabled={busy} onClick={() => select('edit')}>
             <Pencil size={14} />
             Edit
@@ -160,25 +160,27 @@ function Detail({ item, select, save, busy, note, setNote }) {
           <p>{item.resolution}</p>
         </div>
       )}
-      <div className="inline">
-        {transitions[item.status].map((to, index) => (
-          <button
-            key={to}
-            className={index ? 'btn' : 'btn primary'}
-            disabled={busy}
-            onClick={() => select(to)}
-          >
-            {actionLabel(item.status, to)}
-            <ArrowRight size={15} />
-          </button>
-        ))}
-      </div>
+      {!readOnly && (
+        <div className="inline">
+          {transitions[item.status].map((to, index) => (
+            <button
+              key={to}
+              className={index ? 'btn' : 'btn primary'}
+              disabled={busy}
+              onClick={() => select(to)}
+            >
+              {actionLabel(item.status, to)}
+              <ArrowRight size={15} />
+            </button>
+          ))}
+        </div>
+      )}
       <hr />
       <h3 className="inline">
         <History size={17} />
         Activity timeline
       </h3>
-      {!resolved && (
+      {!readOnly && !resolved && (
         <form
           className="note"
           onSubmit={e => {
@@ -212,7 +214,10 @@ function Detail({ item, select, save, busy, note, setNote }) {
           .map((event, i) => (
             <li key={item.version - i}>
               <div>
-                <strong>{event.title}</strong>
+                <strong>
+                  {event.title}
+                  {event.actor && <span className="actor"> · {event.actor}</span>}
+                </strong>
                 <time>{dateTime(event.at)}</time>
               </div>
               {event.rootCause && <p>Root cause · {event.rootCause}</p>}
@@ -224,7 +229,7 @@ function Detail({ item, select, save, busy, note, setNote }) {
   )
 }
 
-export function Editor({ id, close, onSaved }) {
+export function Editor({ id, close, onSaved, readOnly }) {
   const [item, setItem] = useState(null)
   const [page, setPage] = useState(id ? 'detail' : 'new')
   const [busy, setBusy] = useState(false)
@@ -265,7 +270,7 @@ export function Editor({ id, close, onSaved }) {
       onSaved(next, !item)
     } catch (err) {
       setError(err)
-      top.current.closest('dialog').scrollTop = 0
+      if (top.current) top.current.closest('dialog').scrollTop = 0
     } finally {
       setBusy(false)
     }
@@ -315,7 +320,9 @@ export function Editor({ id, close, onSaved }) {
             busy={busy}
           />
         )}
-        {page === 'detail' && item && <Detail {...{ item, select, save, busy, note, setNote }} />}
+        {page === 'detail' && item && (
+          <Detail {...{ item, select, save, busy, note, setNote, readOnly }} />
+        )}
         {item && !['new', 'edit', 'detail'].includes(page) && (
           <>
             <button className="link back" disabled={busy} onClick={back}>

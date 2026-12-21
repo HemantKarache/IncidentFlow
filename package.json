@@ -12,6 +12,7 @@
     "build": "vite build",
     "start": "node server/start.js --production",
     "demo": "node server/start.js --demo",
+    "user:add": "node scripts/add-user.js",
     "seed": "node scripts/seed.js",
     "test": "node --test test/*.test.js",
     "test:unit": "node --test test/domain.test.js test/metrics.test.js",

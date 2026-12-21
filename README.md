@@ -2,13 +2,13 @@
 
 IncidentFlow is a MERN app for engineering teams that work in shifts. The incident board shows who owns each issue and which deadlines are close. The next engineer can open the timeline to see what the team has tried or copy a shift handoff covering every active incident.
 
-[Run locally](#run-locally) · [Try the workflow](#try-the-workflow) · [Architecture](#architecture) · [API](#api) · [Tests](#tests) · [Code0 development record](#code0-development-record)
+[Run locally](#run-locally) · [Access](#sign-in-and-roles) · [Try the workflow](#try-the-workflow) · [Architecture](#architecture) · [API](#api) · [Tests](#tests) · [Code0 development record](#code0-development-record)
 
 ![Active incident board showing a critical API latency issue, an unassigned payment incident at risk and overdue work](docs/dashboard.png)
 
 In the example above, **INC-1015** has no owner and only **26 minutes** left before its four-hour deadline. **INC-1014** was updated three hours ago and has been open for four hours and forty minutes. It is already overdue. Posting an update leaves the deadline unchanged.
 
-[Incident timeline](docs/detail.png) · [Shift handoff](docs/handoff.png) · [Service insights](docs/insights.png) · [Mobile board](docs/mobile.png)
+[Sign-in screen](docs/login.png) · [Incident timeline](docs/detail.png) · [Shift handoff](docs/handoff.png) · [Service insights](docs/insights.png) · [Mobile board](docs/mobile.png)
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm ci
 npm run demo
 ```
 
-Open <http://127.0.0.1:4100>. Press **Ctrl+C** in the terminal to stop the demo.
+Open <http://127.0.0.1:4100>. Select **Engineer** to fill in the demo credentials, then select **Sign in**. Press **Ctrl+C** in the terminal to stop the demo.
 
 - The first run downloads a MongoDB binary for your platform. The demo starts a local MongoDB process and serves the React client and API together. No database account, API key or `.env` file is required.
 - A fresh database starts with 16 fictional incidents. Changes persist under `.data/mongo`. Run one demo process per project directory. The demo ignores `MONGODB_URI`.
@@ -42,13 +42,38 @@ cp .env.example .env
 | `MONGODB_DB` | Dedicated database name. Defaults to `incidentflow`. |
 | `PORT` | HTTP port. Defaults to `4100`. |
 
-Keep credentials out of Git. Run `npm run seed` to add the sample data if desired. The seed script skips an initialised database. Start development with `npm run dev`.
+Keep credentials out of Git. Run `npm run seed` to add the sample incidents if desired. The seed script skips an initialised database. Before signing in for the first time, create an account in the configured database. Replace the email, role and display name as needed.
+
+```sh
+npm run user:add -- alex@example.com Engineer "Alex Kim"
+npm run dev
+```
+
+The command accepts `Admin`, `Engineer` or `Viewer`. It generates a random password and displays it once. Save it privately and keep it out of screenshots. Reusing an email leaves the original account unchanged. You need write access to the configured database to create accounts. The application has no public registration or password reset flow.
 
 For a compiled build against the configured database, run `npm run build` followed by `npm start`. The server binds to `127.0.0.1` in both modes. The demo and database tests download MongoDB on first use. If downloads are blocked, you can still use a configured database for the app and run the unit tests separately.
 
 </details>
 
+## Sign in and roles
+
+The sign-in page offers three public sample accounts only in `npm run demo`. Choose one to fill the email and password fields, then sign in. The role comes from MongoDB. The API rejects a role supplied in the sign-in form.
+
+| Role | Demo account | Incident access |
+| --- | --- | --- |
+| Admin | Maya Chen | Read and change incidents |
+| Engineer | Ari Singh | Read and change incidents |
+| Viewer | Noah Park | Read incidents and timelines, explore Insights and copy handoffs |
+
+Admins and engineers currently have the same incident permissions. Both can create, assign, edit, comment, change status, resolve and reopen. New timeline events record the signed-in display name. Older events keep their original text. An incident owner remains a separate, editable label.
+
+To try read-only access, open the role menu in the top right, select **Sign out** and sign in as **Viewer**. The board shows **Read only**. Opening a ticket displays its timeline without editing controls. The server also checks every read and write. Save drafts before signing out because other tabs in the same browser session refresh too.
+
+[![IncidentFlow sign-in page with email, password and the three local demo roles](docs/login.png)](docs/login.png)
+
 ## Try the workflow
+
+Sign in as **Engineer** or **Admin**. These steps assume a fresh demo database.
 
 1. Select **Active**, open **Filters** and choose **Unassigned** under **All owners**. Open *Delayed payment confirmations* and use **Edit** to assign it to an engineer.
 2. Select **Start investigation** and record what you observed. Use **Post update** to add a timeline entry. After applying a fix, choose **Start monitoring**.
@@ -83,21 +108,30 @@ The [SLA calculation](client/metrics.js) compares elapsed milliseconds against t
 
 ```mermaid
 flowchart LR
-    UI["React board and editor"] -->|"JSON requests"| API["Node.js and Express"]
+    UI["React sign-in and board"] -->|"JSON requests"| API["Node.js and Express"]
+    API -->|"Check account and role"| Access["Session and permissions"]
+    Access -->|"Look up account"| DB[("MongoDB")]
     API -->|"Validate commands"| Rules["Zod and workflow rules"]
     API -->|"Read and write"| Store["MongoDB driver"]
-    Store -->|"Conditional update"| DB[("MongoDB")]
+    Store -->|"Conditional update"| DB
 ```
 
 Vite serves the React client through the same HTTP server during development. Express serves the compiled assets in production mode. The board refreshes in the background while an open editor keeps the version it loaded.
 
 | Source | Responsibility |
 | --- | --- |
+| [Sign-in](client/Access.jsx), [permissions](shared/access.js), [sessions](server/auth.js), [accounts](server/accounts.js) | Sign-in form, role checks, session expiry and account storage |
 | [Workflow](shared/workflow.js) | Services, priorities and the five allowed status changes |
 | [Board](client/Board.jsx), [overview](client/Overview.jsx), [metrics](client/metrics.js) | Search, filters, pagination, service insights and time calculations |
 | [App](client/main.jsx), [editor](client/Editor.jsx), [API client](client/api.js) | Refresh, handoff, forms, timeline and conflict recovery |
 | [Routes](server/app.js), [domain](server/domain.js), [store](server/store.js) | HTTP responses, validation, transitions and database writes |
 | [Startup](server/start.js), [local database](server/local.js), [samples](server/sample.js) | Server modes, demo database and repeat-safe seeding |
+
+### Accounts and sessions
+
+MongoDB stores configured accounts in `users` and local fixtures in `demoUsers`. Each record has a normalised email as its unique ID, a display name, a role, a random salt and a password hash. The server uses Node's asynchronous scrypt with N = 32768, r = 8 and p = 3. Demo mode offers only fictional credentials and ignores the configured database.
+
+On successful sign-in Express sets an opaque, random session ID in an `HttpOnly`, `SameSite=Strict` cookie scoped to `/api`. The server sets `Secure` for HTTPS requests. Sessions live in one server process and end after eight hours, on sign-out or on restart. Each authenticated request looks up the current account. Reload the page after changing a role to refresh the controls. Five failed attempts on an email or twenty from an IP trigger a temporary limit within a one-minute window.
 
 ### Data model and concurrent edits
 
@@ -107,10 +141,15 @@ Suppose two engineers open version 3 and each submits a note. Both may pass an i
 
 ## API
 
+Sign in with a JSON body containing `email` and `password`. Keep the returned session cookie for subsequent calls. All incident endpoints require sign-in. Only admins and engineers can write.
+
 Use the numeric ID in the URL, for example `/api/incidents/1015` for `INC-1015`. Send writes as `application/json`.
 
 | Method | Path | Result |
 | --- | --- | --- |
+| GET | `/api/session` | 200 · current user or null, plus a list of public sample accounts in demo mode only |
+| POST | `/api/session` | 200 · sign in, set cookie and return the user profile |
+| DELETE | `/api/session` | 200 · sign out, revoke the session and clear the cookie |
 | GET | `/api/incidents` | 200 · newest updates first, without history, root cause or resolution |
 | GET | `/api/incidents/:id` | 200 · one incident with its full timeline |
 | POST | `/api/incidents` | 201 · a new open incident at version 1 |
@@ -146,7 +185,7 @@ Use the returned `_id` in the PATCH URL and the latest `version` in the body. Th
 - `note` requires non-blank `text`.
 - `transition` requires `to` and `text`. The normal path is Open → Investigating → Monitoring → Resolved. Monitoring and Resolved can also return to Investigating. Closing requires `rootCause` and uses `text` as the resolution. Reopen a resolved incident before editing or adding notes.
 
-Errors contain an `error` string. Common responses include 400 for malformed JSON or IDs, 404 for an unknown record, 409 for a stale version, 413 for an oversized body, 415 for the wrong content type and 422 for invalid fields or transitions. There is no delete endpoint.
+Errors contain an `error` string. Sign-in errors include 401 for invalid credentials or an expired session, 403 for a forbidden operation and 429 for too many attempts. Common responses include 400 for malformed JSON or IDs, 404 for an unknown record, 409 for a stale version, 413 for an oversized body, 415 for the wrong content type and 422 for invalid fields or transitions. Incidents cannot be deleted.
 
 </details>
 
@@ -164,10 +203,10 @@ At [PR #3](https://github.com/HemantKarache/IncidentFlow/pull/3), all **26 tests
 | Command | Coverage |
 | --- | --- |
 | `npm run test:unit` | 22 tests for validation, transitions, handoff counts, ordering, timing boundaries and edge cases |
-| `npm run test:db` | 4 HTTP tests against an isolated MongoDB process, including repeat seeding and competing writes |
-| `npm test` | Both suites above. The demo database stays untouched. |
+| `npm run test:db` | 11 HTTP and database tests covering account isolation, authentication, roles, session rotation, expiry, rate limits, incident workflows and competing writes |
+| `npm test` | 33 tests across the two suites. The demo database stays untouched. |
 
-The optional [Playwright test](test/browser.e2e.js) runs separately. It covers the incident lifecycle, two-tab conflict recovery, a filtered handoff and mobile navigation. Use a compatible Chromium executable via `CHROMIUM_PATH` or install the headless browser first.
+The optional [Playwright test](test/browser.e2e.js) runs separately. It covers sign-in errors, all three demo roles, the incident lifecycle, author names, two-tab conflict recovery and sign-out, a filtered handoff and mobile navigation. Use a compatible Chromium executable via `CHROMIUM_PATH` or install the headless browser first.
 
 ```sh
 npx playwright install chromium --only-shell
@@ -176,7 +215,7 @@ npm run test:browser
 
 ## Code0 development record
 
-I used the Code0 extension in VS Code for three tasks. OpenAI Codex also helped with the [initial implementation](https://github.com/HemantKarache/IncidentFlow/commit/353d182), tests, subsequent reviews, documentation and screenshots.
+I used the Code0 extension in VS Code for three tasks. OpenAI Codex helped with the [initial implementation](https://github.com/HemantKarache/IncidentFlow/commit/353d182), tests, subsequent reviews, documentation and screenshots. Codex also helped implement sign-in, role checks and related tests in a separate project copy.
 
 ### 1. Trace the MongoDB audit findings · [PR #1](https://github.com/HemantKarache/IncidentFlow/pull/1)
 
@@ -198,6 +237,6 @@ I used the Code0 extension in VS Code for three tasks. OpenAI Codex also helped 
 
 ## Limits and next steps
 
-- **Keep the demo local** and use fictional data. Owners are text labels. A shared deployment needs sign-in, verified authors and team-level permissions.
+- **Keep the demo local** and use fictional data. Anyone who opens it can try every role. The configured app supports one team. A shared deployment would need HTTPS, managed account recovery, team isolation and shared storage for sessions and sign-in limits. Signing out or reaching session expiry can discard unsaved drafts.
 - **Filtering and pagination run in the browser.** Each timeline grows inside its incident document. Larger deployments would need server-side queries and a retention policy.
 - **SLA warnings appear on the board.** The demo targets are defined in code. Service-specific policies, external alert ingestion and automatic paging are future work.

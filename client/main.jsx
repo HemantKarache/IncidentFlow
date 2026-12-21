@@ -17,6 +17,8 @@ import { Board, defaults } from './Board.jsx'
 import { Overview, Insights } from './Overview.jsx'
 import { Editor } from './Editor.jsx'
 import './style.css'
+import { Access, AccountButton, AccountDialog } from './Access.jsx'
+import { canEditIncidents } from '../shared/access.js'
 
 function MetricCard({ label, value, tone }) {
   return (
@@ -119,7 +121,8 @@ function Guide({ close }) {
   )
 }
 
-function App() {
+function App({ user, signedOut }) {
+  const readOnly = !canEditIncidents(user.role)
   const [items, setItems] = useState(null)
   const [now, setNow] = useState(Date.now)
   const [view, setView] = useState('Incidents')
@@ -205,12 +208,16 @@ function App() {
             >
               <CircleHelp size={20} />
             </button>
+            <AccountButton user={user} onClick={() => setModal({ type: 'account' })} />
           </div>
         </div>
       </header>
       <main className="wrap">
         <div className="heading">
-          <h1>{view}</h1>
+          <h1>
+            {view}
+            {readOnly && <span className="readonly">Read only</span>}
+          </h1>
           <div className="actions">
             <button
               className="btn"
@@ -220,10 +227,12 @@ function App() {
               <ArrowLeftRight size={16} />
               Shift handoff
             </button>
-            <button className="btn primary" onClick={() => open()} disabled={!items}>
-              <Plus size={18} />
-              New incident
-            </button>
+            {!readOnly && (
+              <button className="btn primary" onClick={() => open()} disabled={!items}>
+                <Plus size={18} />
+                New incident
+              </button>
+            )}
           </div>
         </div>
         {error && (
@@ -252,11 +261,16 @@ function App() {
           </>
         )}
       </main>
-      {modal?.type === 'editor' && <Editor id={modal.id} close={close} onSaved={onSaved} />}
+      {modal?.type === 'account' && <AccountDialog {...{ user, close, signedOut }} />}
+      {modal?.type === 'editor' && (
+        <Editor readOnly={readOnly} id={modal.id} close={close} onSaved={onSaved} />
+      )}
       {modal?.type === 'handoff' && <Handoff items={items} close={close} />}
       {modal?.type === 'guide' && <Guide close={close} />}
     </>
   )
 }
 
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(
+  <Access>{(user, signedOut) => <App {...{ user, signedOut }} />}</Access>,
+)

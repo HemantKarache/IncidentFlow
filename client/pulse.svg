@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 250" fill="none">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M0 32V0H32" stroke="#baffef" stroke-opacity=".25"/>
+    </pattern>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".4" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="pulse">
+      <stop stop-color="#48bdab" stop-opacity=".15"/>
+      <stop offset=".4" stop-color="#59ebbc"/>
+      <stop offset=".76" stop-color="#bbffdb"/>
+      <stop offset="1" stop-color="#69d2c0" stop-opacity=".5"/>
+    </linearGradient>
+    <mask id="mask"><path fill="url(#fade)" d="M0 0H480V250H0Z"/></mask>
+  </defs>
+  <path d="M0 0H480V250H0Z" fill="url(#grid)" mask="url(#mask)"/>
+  <g stroke="#9ff7d8" stroke-opacity=".15">
+    <circle cx="352" cy="128" r="96"/>
+    <circle cx="352" cy="128" r="64"/>
+    <circle cx="352" cy="128" r="32"/>
+  </g>
+  <path d="M0 128H92l14-22 25 42 11-20h48l25-71 36 132 24-86 14 25h191" stroke="url(#pulse)" stroke-linejoin="round" stroke-width="3"/>
+  <circle cx="352" cy="128" r="16" fill="#8dffcd" opacity=".23"/>
+  <circle cx="352" cy="128" r="7" fill="#b6ffdb" stroke="#00564d" stroke-width="3"/>
+</svg>

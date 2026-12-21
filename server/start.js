@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import express from 'express'
+import { seedDemoAccounts } from './accounts.js'
 import { createApp } from './app.js'
 import { connect } from './store.js'
 import { seedIfEmpty } from './sample.js'
@@ -24,8 +25,11 @@ async function start() {
     demo ? local.getUri() : process.env.MONGODB_URI,
     demo ? 'incidentflow_demo' : process.env.MONGODB_DB || 'incidentflow',
   )
-  if (demo) await seedIfEmpty(connection.db)
-  const app = createApp(connection.db)
+  if (demo) {
+    await seedIfEmpty(connection.db)
+    await seedDemoAccounts(connection.db)
+  }
+  const app = createApp(connection.db, { demo })
   server = createServer(app)
   if (production) {
     if (!existsSync('dist/index.html')) throw new Error('Run npm run build before npm start.')
